@@ -29,6 +29,7 @@ struct AppSettings: Codable, Sendable {
     // Application
     var launchAtStartup: Bool = false
     var showInDock: Bool = true
+    var autoStartTracking: Bool = false
 
     // Tracked People
     var trackedPeople: [TrackedPerson] = []

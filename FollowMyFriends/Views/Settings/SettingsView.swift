@@ -11,6 +11,24 @@ struct SettingsView: View {
     @State private var isTesting = false
     @State private var saveConfirmation = false
 
+    private var hasUnsavedChanges: Bool {
+        form.mqttHost != appState.settings.mqttHost ||
+        form.mqttPort != appState.settings.mqttPort ||
+        form.mqttUsername != appState.settings.mqttUsername ||
+        form.mqttTopicPrefix != appState.settings.mqttTopicPrefix ||
+        form.pollIntervalMin != appState.settings.pollIntervalMin ||
+        form.pollIntervalMax != appState.settings.pollIntervalMax ||
+        form.randomizeInterval != appState.settings.randomizeInterval ||
+        form.findMyWaitSeconds != appState.settings.findMyWaitSeconds ||
+        form.nightModeEnabled != appState.settings.nightModeEnabled ||
+        form.nightModeStart != appState.settings.nightModeStart ||
+        form.nightModeEnd != appState.settings.nightModeEnd ||
+        form.keyFilePath != appState.settings.keyFilePath ||
+        form.launchAtStartup != appState.settings.launchAtStartup ||
+        form.autoStartTracking != appState.settings.autoStartTracking ||
+        mqttPassword != (KeychainHelper.readPassword() ?? "")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // ── Header ────────────────────────────────────────────────────
@@ -19,6 +37,12 @@ struct SettingsView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.textPrimary)
                 Spacer()
+                if hasUnsavedChanges {
+                    Label("Unsaved changes", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.accentAmber)
+                        .transition(.opacity)
+                }
                 if saveConfirmation {
                     Label("Saved", systemImage: "checkmark.circle.fill")
                         .font(.system(size: 12, weight: .medium))
@@ -31,7 +55,7 @@ struct SettingsView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
-                .background(Color.accentBlue)
+                .background(hasUnsavedChanges ? Color.accentAmber : Color.accentBlue)
                 .foregroundStyle(.white)
                 .cornerRadius(7)
                 .buttonStyle(.plain)
@@ -254,10 +278,9 @@ struct SettingsView: View {
                 ToggleRow(label: "Launch at macOS startup",
                           detail: "Uses SMAppService",
                           value: $form.launchAtStartup)
-                ToggleRow(label: "Show in Dock",
-                          detail: "Uncheck to run as menu-bar-only app",
-                          value: $form.showInDock)
-
+                ToggleRow(label: "Auto-start tracking",
+                          detail: "Begin tracking when app launches",
+                          value: $form.autoStartTracking)
                 Divider()
 
                 Button {
@@ -289,6 +312,40 @@ struct SettingsView: View {
                     .foregroundStyle(Color.accentBlue)
                 }
                 .buttonStyle(.plain)
+
+                Divider()
+
+                HStack(spacing: 12) {
+                    Button {
+                        appState.exportConfig()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square.and.arrow.up")
+                            Text("Export Config…")
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.accentBlue)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        appState.importConfig()
+                        form = appState.settings
+                        mqttPassword = KeychainHelper.readPassword() ?? ""
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square.and.arrow.down")
+                            Text("Import Config…")
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.accentBlue)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("Export/Import includes MQTT, polling, night mode and people. Machine-specific paths are excluded.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.textTertiary)
             }
         }
     }

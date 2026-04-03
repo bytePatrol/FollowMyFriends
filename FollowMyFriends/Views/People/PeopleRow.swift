@@ -21,9 +21,9 @@ struct PeopleRow: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color.textPrimary)
                     .textFieldStyle(.plain)
-                    .onSubmit { commitName() }
                     .onAppear { editedName = person.name }
                     .onChange(of: person.name) { _, new in editedName = new }
+                    .onChange(of: editedName) { _, _ in commitName() }
 
                 // Identifier
                 Text(person.identifier)

@@ -30,6 +30,7 @@
 		990809514EFC4DE13481EC52 /* WALMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17266AFDD2027B69BD4D4616 /* WALMerger.swift */; };
 		9C38EDC36D8F6CE0400D1220 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F46A699A6D4720AAD2DCC29 /* KeychainHelper.swift */; };
 		A6DAE137136C4B2DB14A353B /* LoginItemService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FD60FC9C5689FDADBCAC6A9 /* LoginItemService.swift */; };
+		B1A2C3D4E5F60718293A4B5C /* MenuBarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2B3D4E5F6071829304A5B6D /* MenuBarService.swift */; };
 		A98728D334B7E4C977B67DF4 /* DatabaseReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4343EB60AAA752F7EECBB254 /* DatabaseReader.swift */; };
 		AED9122813F901C4CC0F643E /* LogRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F724BD5CC0ACF8884246FDF8 /* LogRow.swift */; };
 		B3CFDA1D152DBC8089DF7648 /* PersonCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D6D77CE802EAE33A09B296E /* PersonCard.swift */; };
@@ -47,6 +48,7 @@
 		025B3E814A5B7DA7BBC4F63C /* LogEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogEntry.swift; sourceTree = "<group>"; };
 		0606256C27AC4041C758939A /* LocationUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationUpdate.swift; sourceTree = "<group>"; };
 		1011CB86759E8D5D1C6F2B28 /* MQTTService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MQTTService.swift; sourceTree = "<group>"; };
+		C2B3D4E5F6071829304A5B6D /* MenuBarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarService.swift; sourceTree = "<group>"; };
 		12D26167DC0574D67753BFA8 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		17266AFDD2027B69BD4D4616 /* WALMerger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WALMerger.swift; sourceTree = "<group>"; };
 		1AF5D34EFAB614B82BE6626A /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
@@ -109,6 +111,7 @@
 				00F78775FC54756A38213D07 /* FindMyLauncher.swift */,
 				6F46A699A6D4720AAD2DCC29 /* KeychainHelper.swift */,
 				6FD60FC9C5689FDADBCAC6A9 /* LoginItemService.swift */,
+				C2B3D4E5F6071829304A5B6D /* MenuBarService.swift */,
 				1011CB86759E8D5D1C6F2B28 /* MQTTService.swift */,
 				6CBC9622345EC1B216D33B4E /* NotificationService.swift */,
 				840D9238E2C9840063842808 /* TrackingScheduler.swift */,
@@ -337,6 +340,7 @@
 				AED9122813F901C4CC0F643E /* LogRow.swift in Sources */,
 				0C09483E162D21A679FE39FC /* LogView.swift in Sources */,
 				A6DAE137136C4B2DB14A353B /* LoginItemService.swift in Sources */,
+				B1A2C3D4E5F60718293A4B5C /* MenuBarService.swift in Sources */,
 				3A258B8F6FD44EDA35BAC482 /* MQTTService.swift in Sources */,
 				CBDF01D5EFDB0D70CD2F19F1 /* MQTTStatusBadge.swift in Sources */,
 				5D04E7ADCF859C94F613EC3F /* MainWindow.swift in Sources */,
