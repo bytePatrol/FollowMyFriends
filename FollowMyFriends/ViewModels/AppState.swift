@@ -38,6 +38,7 @@ final class AppState {
     let launcher: FindMyLauncher
     let walWatcher = WALWatcher()
     let notificationService = NotificationService.shared
+    let menuBarService = MenuBarService()
 
     // MARK: - Init
 
@@ -50,6 +51,7 @@ final class AppState {
         self.trackedPeople = loaded.trackedPeople
 
         setupServiceCallbacks()
+        setupMenuBar()
         notificationService.requestPermission()
         addLog(.info, "FollowMyFriends started")
 
@@ -67,6 +69,9 @@ final class AppState {
 
         Task {
             await validateKey()
+            if settings.autoStartTracking && keyIsValid {
+                startTracking()
+            }
         }
     }
 
@@ -82,13 +87,13 @@ final class AppState {
         mqttService.onConnected = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.isTracking else { return }
-                // Re-publish discovery + last known location for all active people
                 for person in self.trackedPeople where person.isActive {
                     self.mqttService.publishDiscovery(for: person)
                     if let loc = person.lastLocation {
                         self.mqttService.publishLocation(for: person, location: loc)
                     }
                 }
+                self.updateMenuBarStatus()
             }
         }
         launcher.onLog = { [weak self] msg in
@@ -108,6 +113,28 @@ final class AppState {
                 self?.addLog(.info, msg)
             }
         }
+    }
+
+    // MARK: - Menu Bar
+
+    private func setupMenuBar() {
+        menuBarService.onToggleTracking = { [weak self] in
+            guard let self else { return }
+            if self.isTracking { self.stopTracking() } else { self.startTracking() }
+        }
+        menuBarService.onQuit = {
+            NSApp.terminate(nil)
+        }
+        menuBarService.setup()
+    }
+
+    func updateMenuBarStatus() {
+        let mqttStatus: String = switch mqttConnectionState {
+        case .connected: "MQTT: Connected"
+        case .disconnected: "MQTT: Disconnected"
+        case .reconnecting: "MQTT: Reconnecting…"
+        }
+        menuBarService.updateStatus(isTracking: isTracking, mqttStatus: mqttStatus)
     }
 
     // MARK: - Key Management
@@ -167,9 +194,10 @@ final class AppState {
         }
         isTracking = true
         scheduler.start()
-        mqttService.connect()  // discovery + attributes re-published via onConnected
+        mqttService.connect()
         startWALWatcher()
         addLog(.info, "Tracking started")
+        updateMenuBarStatus()
     }
 
     func stopTracking() {
@@ -178,6 +206,7 @@ final class AppState {
         walWatcher.stop()
         mqttService.disconnect()
         addLog(.info, "Tracking stopped")
+        updateMenuBarStatus()
     }
 
     private func startWALWatcher() {
@@ -317,10 +346,98 @@ final class AppState {
         settings.save()
         mqttService.configure(with: settings)
         scheduler.configure(with: settings)
+
+        do {
+            try LoginItemService.setEnabled(settings.launchAtStartup)
+        } catch {
+            addLog(.error, "Login item: \(error.localizedDescription)")
+        }
     }
 
     func saveSettings() {
         persistSettings()
+    }
+
+    // MARK: - Config Export / Import
+
+    func exportConfig() {
+        var exportSettings = settings
+        exportSettings.trackedPeople = trackedPeople
+        exportSettings.keyFilePath = ""
+        exportSettings.customDBPath = ""
+        exportSettings.dbBookmarkData = nil
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(exportSettings) else {
+            addLog(.error, "Export failed: could not encode settings")
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "FollowMyFriends-Config.json"
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            try data.write(to: url, options: .atomic)
+            addLog(.info, "Config exported to \(url.lastPathComponent)")
+        } catch {
+            addLog(.error, "Export failed: \(error.localizedDescription)")
+        }
+    }
+
+    func importConfig() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.json]
+        panel.message = "Select a FollowMyFriends config file"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        guard let data = try? Data(contentsOf: url),
+              let imported = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            addLog(.error, "Import failed: invalid config file")
+            return
+        }
+
+        settings.mqttHost = imported.mqttHost
+        settings.mqttPort = imported.mqttPort
+        settings.mqttUsername = imported.mqttUsername
+        settings.mqttTopicPrefix = imported.mqttTopicPrefix
+        settings.pollIntervalMin = imported.pollIntervalMin
+        settings.pollIntervalMax = imported.pollIntervalMax
+        settings.randomizeInterval = imported.randomizeInterval
+        settings.findMyWaitSeconds = imported.findMyWaitSeconds
+        settings.manualRefreshThrottleSeconds = imported.manualRefreshThrottleSeconds
+        settings.nightModeEnabled = imported.nightModeEnabled
+        settings.nightModeStart = imported.nightModeStart
+        settings.nightModeEnd = imported.nightModeEnd
+        settings.launchAtStartup = imported.launchAtStartup
+        settings.autoStartTracking = imported.autoStartTracking
+
+        var added = 0
+        var updated = 0
+        for importedPerson in imported.trackedPeople {
+            if let idx = trackedPeople.firstIndex(where: { $0.identifier == importedPerson.identifier }) {
+                if trackedPeople[idx].name.isEmpty && !importedPerson.name.isEmpty {
+                    trackedPeople[idx].name = importedPerson.name
+                    trackedPeople[idx].avatarColorName = importedPerson.avatarColorName
+                    updated += 1
+                }
+            } else {
+                trackedPeople.append(TrackedPerson(
+                    name: importedPerson.name,
+                    identifier: importedPerson.identifier,
+                    avatarColorName: importedPerson.avatarColorName,
+                    isActive: importedPerson.isActive
+                ))
+                added += 1
+            }
+        }
+
+        persistSettings()
+        addLog(.info, "Config imported: \(added) people added, \(updated) updated")
     }
 
     // MARK: - Database File Picker
