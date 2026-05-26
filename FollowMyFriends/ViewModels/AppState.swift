@@ -67,6 +67,10 @@ final class AppState {
 
         Task {
             await validateKey()
+            addLog(.info, "Startup tracking check: key=\(keyIsValid ? "valid" : "invalid"), launchAtStartup=\(settings.launchAtStartup ? "enabled" : "disabled")")
+            if keyIsValid && settings.launchAtStartup {
+                startTracking()
+            }
         }
     }
 
@@ -170,6 +174,9 @@ final class AppState {
         mqttService.connect()  // discovery + attributes re-published via onConnected
         startWALWatcher()
         addLog(.info, "Tracking started")
+        Task {
+            await performPoll()
+        }
     }
 
     func stopTracking() {
