@@ -84,7 +84,10 @@ final class SystemFindMyWorkspace: FindMyWorkspace {
 ///   • as soon as the user activates the owned instance, ownership is given up for good;
 ///   • `cancelSession()` (Stop Tracking) invalidates a launch still in flight: an instance
 ///     that arrives afterwards is disposed of, and no work leaks into a later session;
-///   • termination is graceful (`terminate()`), never forced.
+///   • termination is graceful (`terminate()`), never forced;
+///   • an instance WE opened is remembered (`leftover`) until it exits or the user activates it,
+///     so one that hid too slowly to be claimed, or outlived our quit request, is quit at the
+///     next poll (or Stop) once it is hidden, instead of being mistaken for the user's forever.
 @MainActor
 final class FindMyLauncher: FindMyLaunching {
     var onLog: (@MainActor (String) -> Void)?
@@ -94,6 +97,8 @@ final class FindMyLauncher: FindMyLaunching {
     private let exitWait: Duration
     private let hideSettleTimeout: Duration
     private(set) var owned: FindMyInstance?
+    /// Opened by us, never activated by the user, and still running although not `owned`.
+    private var leftover: FindMyInstance?
     private var terminationTask: Task<Void, Never>?
     private var session = 0
     private var launchPending = false
@@ -117,6 +122,7 @@ final class FindMyLauncher: FindMyLaunching {
         self.workspace.onActivate = { [weak self] pid in
             guard let self else { return }
             if self.launchPending { self.activatedWhilePending.insert(pid) }
+            if self.leftover?.pid == pid { self.leftover = nil }      // the user's from now on
             guard self.owned?.pid == pid else { return }
             self.owned = nil
             self.terminationTask?.cancel()
@@ -126,6 +132,7 @@ final class FindMyLauncher: FindMyLaunching {
 
     func triggerRefresh(waitSeconds: Int) async -> LaunchOutcome {
         let mySession = session
+        reclaimLeftover()
         // A previous cycle's instance still alive: terminate it and wait for THAT process
         // to exit, so this cycle starts a fresh instance (as in E3).
         if let previous = owned {
@@ -170,18 +177,18 @@ final class FindMyLauncher: FindMyLaunching {
             guard let fresh = workspace.runningInstances().first(where: { $0.isSameProcess(as: instance) }) else { break }
             current = fresh
         }
-        if !current.isHidden, !current.isActive, !activatedWhilePending.contains(instance.pid),
-           !before.contains(where: { $0.pid == instance.pid }) {
-            // Fail safe toward the user: an instance we cannot prove is ours is never quit.
-            log("Find My did not finish hiding within \(hideSettleTimeout.components.seconds)s — not taking ownership; it stays open until quit manually")
-        }
         // Prove the process is new and is our hidden, never-activated launch.
-        let isOurs = !before.contains(where: { $0.pid == instance.pid })
+        let isNewAndUntouched = !before.contains(where: { $0.pid == instance.pid })
             && (instance.launchDate.map { $0 >= requested } ?? false)
-            && current.isHidden && !current.isActive
-            && !activatedWhilePending.contains(instance.pid)
-        guard isOurs else {
+            && !current.isActive && !activatedWhilePending.contains(instance.pid)
+        guard isNewAndUntouched else {
             log("Find My may have been opened by the user during launch — not taking ownership")
+            return .notOwned
+        }
+        guard current.isHidden else {
+            // Not proven yet: never quit a visible instance, but do not forget it either.
+            leftover = instance
+            log("Find My did not finish hiding within \(hideSettleTimeout.components.seconds)s — will quit it at the next poll if it is hidden and you have not used it")
             return .notOwned
         }
         guard mySession == session else {
@@ -214,7 +221,22 @@ final class FindMyLauncher: FindMyLaunching {
     func cancelSession() {
         session += 1
         terminationTask?.cancel()
+        if owned == nil { reclaimLeftover() }
         terminateOwnedInstance()
+    }
+
+    /// Take ownership of a leftover instance once it is provably our hidden, untouched launch.
+    private func reclaimLeftover() {
+        guard owned == nil, let target = leftover else { return }
+        guard let current = workspace.runningInstances().first(where: { $0.isSameProcess(as: target) }),
+              !current.isActive else {
+            leftover = nil      // it exited, or the user is using it
+            return
+        }
+        guard current.isHidden else { return }      // still visible: check again next time
+        leftover = nil
+        owned = current
+        log("Quitting a Find My instance left over from an earlier poll")
     }
 
     func terminateOwnedInstance() {
@@ -227,6 +249,7 @@ final class FindMyLauncher: FindMyLaunching {
             log("Find My left running — the user brought it to the front")
             return
         }
+        leftover = current      // until it has really exited: a quit request can be slow or ignored
         workspace.terminate(pid: current.pid)
         log("Find My terminated (deferred \(terminateDelay.components.seconds)s post-read)")
     }

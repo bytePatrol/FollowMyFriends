@@ -118,6 +118,28 @@ struct AdaptiveControllerTests {
         #expect(d.maxLaunchesPerHour == 60 && d.fastIntervalSeconds == 45 && d.slowIntervalSeconds == 300)
     }
 
+    @Test func blockedRefreshesAreReportedThenClearedWhenLaunchingResumes() async {
+        var s = AppSettings(); RefreshPolicy.applyE3Preset(&s)
+        let launcher = MockLauncher(scale: 0); launcher.outcome = .userInstanceRunning
+        var clock = 0.0, warnings = 0, session = 0
+        let p = PollPipeline(launcher: launcher, requestRead: {}, freshness: { .max }, settings: { s },
+                             log: { level, _ in if level == .warn { warnings += 1 } }, sessionID: { session }, now: { clock })
+        await p.runPoll()
+        #expect(!p.isRefreshBlocked, "a briefly open Find My is normal")
+        clock = PollPipeline.blockedWarningAfter; await p.runPoll()
+        #expect(p.isRefreshBlocked); #expect(warnings == 1)
+        clock += 300; await p.runPoll()
+        #expect(warnings == 1, "not repeated on every poll")
+        clock += PollPipeline.blockedWarningRepeat; await p.runPoll()
+        #expect(warnings == 2)
+        launcher.outcome = .launched; clock += 300; await p.runPoll()
+        #expect(!p.isRefreshBlocked); #expect(p.launches == 1)
+        launcher.outcome = .userInstanceRunning; clock += 300; await p.runPoll()
+        #expect(!p.isRefreshBlocked, "the wait starts over")
+        launcher.onTrigger = { session += 1 }; clock += 7200; await p.runPoll()
+        #expect(!p.isRefreshBlocked, "a poll from a stopped session reports nothing")
+    }
+
     @Test func pipelineHonoursTheLaunchGate() async {
         var s = AppSettings(); RefreshPolicy.applyE3Preset(&s)
         let launcher = MockLauncher(scale: 0)

@@ -50,6 +50,11 @@ struct DashboardView: View {
                 NightModeBanner()
             }
 
+            // ── Refreshes blocked by an open Find My ──────────────────────
+            if appState.isTracking, appState.pollPipeline.isRefreshBlocked {
+                RefreshBlockedBanner()
+            }
+
             // ── Onboarding card (no key configured) ──────────────────────
             if !appState.keyIsValid {
                 OnboardingCard()

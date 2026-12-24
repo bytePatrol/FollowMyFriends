@@ -106,6 +106,7 @@ The default prefix is `homeassistant/device_tracker/`. Example attributes, with 
 - Depends on undocumented Find My behavior and may stop working after a macOS update.
 - Cannot guarantee how fresh or accurate a location is.
 - Tracks people only, not AirTags or other items.
+- Scheduled refreshes pause while you have Find My open. The app shows a warning after 15 minutes; quit Find My to resume. This can also happen if FollowMyFriends crashes or is force-quit during a refresh.
 - If the Keychain asks for access to the MQTT password, tracking waits until you answer.
 - Full Disk Access and Keychain approval are tied to the app's signature, so switching between a release and your own build means granting them again.
 

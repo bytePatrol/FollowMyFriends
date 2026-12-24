@@ -155,7 +155,6 @@ final class AppState {
                 return self.adaptive.freshWindowRemaining(now: self.adaptiveNow()) != nil
             })
         // Budget and floor survive restarts: restore recent launch attempts from the ledger.
-        // Budget and floor survive restarts: restore recent launch attempts from the ledger.
         if let newest = launchAccounting.restore(budget: RefreshPolicy.sanitized(settings).maxLaunchesPerHour) {
             pollPipeline.restoreLastLaunch(age: newest)
         }
@@ -291,6 +290,7 @@ final class AppState {
         walWatcher.stop()
         availabilityTask?.cancel(); availabilityTask = nil
         launcher.cancelSession()            // invalidates in-flight launches; quits only our own instance
+        pollPipeline.clearBlocked()
         trackingActivity.end()
         if disconnectMQTT { mqttService.disconnect() }   // bridge "offline", then DISCONNECT; no reconnect
     }

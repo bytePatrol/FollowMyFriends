@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // MARK: - Refresh policy (pure)
 
@@ -67,7 +68,7 @@ enum RefreshPolicy {
 enum LaunchOutcome: Equatable, Sendable {
     case launched
     case userInstanceRunning      // a Find My we did not start was ALREADY open: no launch attempted
-    case notOwned                 // we opened Find My but could not prove ownership: never terminated
+    case notOwned                 // we opened Find My but could not (yet) prove ownership: not terminated now
     case notAttempted(String)     // gave up BEFORE opening Find My (no location request was made)
     case failed(String)           // an open was attempted (or may have been) but did not complete
 }
@@ -88,6 +89,7 @@ protocol FindMyLaunching: AnyObject {
 /// The scheduler guarantees polls never overlap; the coordinator guarantees the read
 /// is never dropped by a concurrent WAL read (the E3 107-s defect).
 @MainActor
+@Observable
 final class PollPipeline {
     private let launcher: any FindMyLaunching
     private let requestRead: @MainActor () async -> Void
@@ -110,6 +112,13 @@ final class PollPipeline {
     /// kept across tracking sessions — the 45 s floor applies to every entry point
     /// (scheduled, manual, after Stop/Start), including launches interrupted by Stop.
     private(set) var lastLaunchAt: Double?
+    /// Launches prevented by an open Find My for this long are reported (log + dashboard), so
+    /// refreshing never stops silently.
+    nonisolated static let blockedWarningAfter: Double = 15 * 60
+    nonisolated static let blockedWarningRepeat: Double = 6 * 3600
+    private var blockedSince: Double?
+    private var lastBlockedWarning: Double?
+    private(set) var isRefreshBlocked = false
     /// Extra launch veto (e.g. the adaptive hourly budget); returns a reason to block.
     private let launchGate: @MainActor () -> String?
     /// Records (persists) a launch slot BEFORE opening Find My. Returns nil if the slot could
@@ -147,6 +156,24 @@ final class PollPipeline {
         lastLaunchAt = max(lastLaunchAt ?? t, t)
     }
 
+    /// Forget the blocked state (launch possible again, Passive strategy, or tracking stopped).
+    func clearBlocked() {
+        if isRefreshBlocked { log(.info, "Find My refreshes are no longer blocked") }
+        blockedSince = nil; lastBlockedWarning = nil
+        isRefreshBlocked = false
+    }
+
+    private func noteBlocked() {
+        let t = now()
+        let since = blockedSince ?? t
+        blockedSince = since
+        guard t - since >= Self.blockedWarningAfter else { return }
+        isRefreshBlocked = true
+        if let last = lastBlockedWarning, t - last < Self.blockedWarningRepeat { return }
+        lastBlockedWarning = t
+        log(.warn, "Refreshes have been blocked for \(Int(t - since) / 60) min because Find My is open — quit Find My to resume")
+    }
+
     func runPoll() async {
         polls += 1
         let session = sessionID()
@@ -163,6 +190,7 @@ final class PollPipeline {
             d = .readOnly(veto)
         }
         lastDecision = d
+        if s.refreshStrategy == .passive { clearBlocked() }
         var launched = false
         switch d {
         case .readOnly(let why):
@@ -183,10 +211,13 @@ final class PollPipeline {
             default: lastLaunchAt = now(); settle(true)
             }
             switch outcome {
-            case .launched: launches += 1; launched = true
+            case .launched: launches += 1; launched = true; clearBlocked()
             case .userInstanceRunning: log(.findmy, "Find My is already open (not started by this app) — reading without launching")
-            case .notOwned: log(.findmy, "Find My opened, but it may be the user's — it will not be quit by this app")
-            case .notAttempted(let msg): log(.warn, "Find My not launched: \(msg)")
+                if sessionID() == session { noteBlocked() }
+            case .notOwned: log(.findmy, "Find My opened, but it is not confirmed as this app's — leaving it open for now")
+            case .notAttempted(let msg):
+                log(.warn, "Find My not launched: \(msg)")
+                if sessionID() == session { noteBlocked() }
             case .failed(let msg): log(.warn, "Find My launch not completed: \(msg)")
             }
         }

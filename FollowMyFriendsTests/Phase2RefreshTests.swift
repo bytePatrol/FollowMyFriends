@@ -287,6 +287,76 @@ struct LauncherOwnershipTests {
         #expect(ws.opens == 1, "no second instance launched over a still-exiting one")
     }
 
+    // Regression: a launch that hid too slowly was abandoned, and every later poll then
+    // mistook it for the user's Find My and skipped the refresh, indefinitely.
+    @Test func launchThatHidesTooLateIsReclaimedAtTheNextPoll() async {
+        let ws = MockWorkspace(); ws.hiddenAfter = .milliseconds(400)
+        let l = FindMyLauncher(workspace: ws, terminateDelay: .seconds(60), hideSettleTimeout: .milliseconds(100))
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .notOwned)
+        let leaked = ws.instances[0].pid
+        #expect(ws.terminated.isEmpty)
+        #expect(await waitUntil(3) { ws.instances.first?.isHidden == true })
+        ws.hiddenAfter = nil
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .launched, "refreshing resumes")
+        #expect(ws.terminated == [leaked]); #expect(ws.opens == 2)
+    }
+
+    // Regression: an instance that outlived our quit request was forgotten after one poll.
+    @Test func instanceThatIgnoredQuitIsRetriedAndNeverBecomesTheUsers() async {
+        let ws = MockWorkspace(); ws.slowExit = true
+        let l = FindMyLauncher(workspace: ws, terminateDelay: .seconds(60), exitWait: .milliseconds(100))
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .launched)
+        for _ in 0..<2 {
+            #expect(await l.triggerRefresh(waitSeconds: 0) == .notAttempted("previous Find My instance is still exiting"))
+        }
+        ws.slowExit = false
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .launched, "recovers as soon as it can exit")
+        #expect(ws.opens == 2)
+    }
+
+    @Test func lateHidingLaunchTheUserActivatedIsNeverReclaimed() async {
+        let ws = MockWorkspace(); ws.hiddenAfter = .seconds(60)
+        let l = FindMyLauncher(workspace: ws, terminateDelay: .milliseconds(10), hideSettleTimeout: .milliseconds(100))
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .notOwned)
+        let pid = ws.instances[0].pid
+        ws.activate(pid)                                    // the user looks at it, then hides it
+        ws.instances = ws.instances.map { FindMyInstance(pid: $0.pid, isActive: false, launchDate: $0.launchDate, isHidden: true) }
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .userInstanceRunning)
+        l.cancelSession()
+        #expect(ws.terminated.isEmpty); #expect(ws.opens == 1)
+    }
+
+    @Test func instanceTheUserActivatedAfterAnIgnoredQuitIsLeftAlone() async {
+        let ws = MockWorkspace(); ws.slowExit = true
+        let l = FindMyLauncher(workspace: ws, terminateDelay: .seconds(60), exitWait: .milliseconds(100))
+        _ = await l.triggerRefresh(waitSeconds: 0)
+        let pid = l.ownedPID!
+        l.cancelSession()
+        #expect(ws.terminated == [pid])
+        ws.activate(pid); ws.deactivate(pid)
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .userInstanceRunning)
+        #expect(ws.terminated == [pid], "no further quit request")
+    }
+
+    @Test func stopTrackingQuitsALaunchThatHidLate() async {
+        let ws = MockWorkspace(); ws.hiddenAfter = .milliseconds(400)
+        let l = FindMyLauncher(workspace: ws, terminateDelay: .seconds(60), hideSettleTimeout: .milliseconds(100))
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .notOwned)
+        let pid = ws.instances[0].pid
+        #expect(await waitUntil(3) { ws.instances.first?.isHidden == true })
+        l.cancelSession()
+        #expect(ws.terminated == [pid])
+    }
+
+    @Test func reusedPIDOfALateHidingLaunchIsNeverTerminated() async {
+        let ws = MockWorkspace(); ws.hiddenAfter = .seconds(60)
+        let l = FindMyLauncher(workspace: ws, terminateDelay: .seconds(60), hideSettleTimeout: .milliseconds(100))
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .notOwned)
+        ws.instances = [FindMyInstance(pid: ws.instances[0].pid, isActive: false, launchDate: Date().addingTimeInterval(30))]
+        #expect(await l.triggerRefresh(waitSeconds: 0) == .userInstanceRunning)
+        #expect(ws.terminated.isEmpty)
+    }
+
     @Test func trackingActivityLifecycle() {
         let a = TrackingActivity()
         a.begin(keepAwake: false); #expect(a.isActive); #expect(!a.keepsSystemAwake)
