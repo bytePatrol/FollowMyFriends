@@ -12,6 +12,14 @@ VERSION=$(sed -nE 's/^ *MARKETING_VERSION: "(.*)"/\1/p' project.yml)
 BUNDLE_ID=com.followmyfriends.opt
 ENTITLEMENTS=FollowMyFriends/FollowMyFriends.entitlements
 die() { echo "error: $*" >&2; exit 1; }
+MNT=""
+cleanup() {
+  [ -z "$MNT" ] || { hdiutil detach -quiet "$MNT" 2>/dev/null || true; rmdir "$MNT" 2>/dev/null || true; }
+  # Drop build copies from LaunchServices so they cannot shadow an installed app with the same bundle ID.
+  local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  find "$PWD/build" -type d -name 'FollowMyFriendsOpt.app' -prune -exec "$lsregister" -u {} \; >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 [ -n "$VERSION" ] || die "no MARKETING_VERSION in project.yml"
 [ -z "$(git status --porcelain)" ] || die "working tree is not clean"
@@ -30,7 +38,6 @@ fi
 
 OUT="build/release-$VERSION"; rm -rf "$OUT"; mkdir -p "$OUT"
 echo "== archive $VERSION from $COMMIT"
-# An archive (install) build is not registered with LaunchServices, so it cannot shadow an installed copy.
 xcodebuild archive -project FollowMyFriendsOpt.xcodeproj -scheme FollowMyFriends -configuration Release \
   -destination 'generic/platform=macOS' -archivePath "$OUT/app.xcarchive" \
   -derivedDataPath build/DerivedData-release -clonedSourcePackagesDirPath build/SourcePackages \
@@ -82,7 +89,7 @@ if [ "$DRY_RUN" != 1 ]; then
 fi
 
 echo "== verify the final image"
-MNT=$(mktemp -d); trap 'hdiutil detach -quiet "$MNT" 2>/dev/null || true; rmdir "$MNT" 2>/dev/null || true' EXIT
+MNT=$(mktemp -d)
 hdiutil verify -quiet "$DMG"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$MNT" "$DMG"
 [ "$(readlink "$MNT/Applications")" = /Applications ] || die "Applications shortcut missing"
