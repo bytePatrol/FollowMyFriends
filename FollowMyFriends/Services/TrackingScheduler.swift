@@ -1,21 +1,49 @@
 import Foundation
+import Observation
 
 /// Drives the periodic polling loop with randomised intervals and night-mode gating.
+///
+/// Phase-1 behaviour (cadence UNCHANGED from the original):
+///   • the next poll is scheduled `interval` seconds after the previous poll COMPLETES
+///     (fixed `pollIntervalMin` when randomisation is off — the E3 configuration);
+///   • exactly one loop per tracking session, and a poll never overlaps another poll —
+///     including one left over from a previous session or a manual refresh;
+///   • event-driven database reads (WAL watcher) are separate and can no longer reset,
+///     drop or postpone a scheduled poll.
 @MainActor
+@Observable
 final class TrackingScheduler {
-    var isRunning = false
+    private(set) var isRunning = false
     var nextPollIn: Int = 0         // seconds until next poll (for UI countdown)
-    var lastPollTime: Date?
+    private(set) var lastPollTime: Date?
+    private(set) var pollsStarted = 0
+    private(set) var overlapsPrevented = 0
 
-    var onPoll: (() async -> Void)?
+    @ObservationIgnored var onPoll: (@MainActor () async -> Void)?
+    /// When set (adaptive refresh), supplies the delay before the next poll instead of
+    /// the fixed/randomised interval. Night mode and overlap rules still apply.
+    /// Receives the (configured-time) seconds elapsed since the wait began and returns the
+    /// REMAINING delay; ≤ 0 means poll now.
+    @ObservationIgnored var intervalProvider: (@MainActor (TimeInterval) -> TimeInterval)?
+    /// With an interval provider, the plan is re-evaluated at least this often during the
+    /// wait (configured seconds): movement shortens the deadline, expiry lengthens it, and the
+    /// final check happens immediately before the poll.
+    @ObservationIgnored var replanEvery: TimeInterval = 5
 
-    private var pollTimer: Timer?
-    private var countdownTimer: Timer?
-    private var settings: AppSettings
-    private var lastManualRefresh: Date?
+    @ObservationIgnored private var settings: AppSettings
+    @ObservationIgnored private var lastManualRefresh: Date?
+    @ObservationIgnored private var loopTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
+    @ObservationIgnored private var currentPoll: Task<Void, Never>?
+    @ObservationIgnored private var manualPending = false
+    @ObservationIgnored private var epoch = 0
+    /// Test hook: real seconds per configured second (1 in the app).
+    @ObservationIgnored private let timeScale: Double
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, timeScale: Double = 1) {
         self.settings = settings
+        self.timeScale = timeScale
     }
 
     func configure(with settings: AppSettings) {
@@ -27,68 +55,102 @@ final class TrackingScheduler {
     func start() {
         guard !isRunning else { return }
         isRunning = true
-        scheduleNext()
+        epoch += 1
+        let e = epoch
+        loopTask = Task { @MainActor [weak self] in await self?.loop(epoch: e) }
+        countdownTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.isRunning else { return }
+                if self.nextPollIn > 0 { self.nextPollIn -= 1 }
+            }
+        }
     }
 
     func stop() {
         isRunning = false
-        pollTimer?.invalidate()
-        pollTimer = nil
-        countdownTimer?.invalidate()
-        countdownTimer = nil
+        epoch += 1
+        loopTask?.cancel(); loopTask = nil
+        sleepTask?.cancel(); sleepTask = nil
+        countdownTask?.cancel(); countdownTask = nil
+        manualPending = false
+        // A poll already in progress (e.g. waiting for Find My) is allowed to finish; its
+        // read is discarded by the ReadCoordinator and it can never overlap a new poll.
     }
 
-    /// Trigger an immediate poll, respecting the manual-refresh throttle.
+    /// Trigger an immediate poll, respecting the manual-refresh throttle. Never runs a
+    /// second, concurrent poll: if one is in progress the request is served right after it.
     func triggerManualPoll() -> Bool {
         if let last = lastManualRefresh,
            Date().timeIntervalSince(last) < Double(settings.manualRefreshThrottleSeconds) {
             return false  // throttled
         }
+        guard isRunning else { return false }
         lastManualRefresh = Date()
-        pollTimer?.invalidate()
-        scheduleNext(delay: 0)
+        manualPending = true
+        sleepTask?.cancel()          // wake the loop; it runs the poll itself
         return true
     }
 
     var secondsUntilManualAllowed: Int {
         guard let last = lastManualRefresh else { return 0 }
-        let elapsed = Date().timeIntervalSince(last)
-        let remaining = Double(settings.manualRefreshThrottleSeconds) - elapsed
+        let remaining = Double(settings.manualRefreshThrottleSeconds) - Date().timeIntervalSince(last)
         return max(0, Int(remaining))
     }
 
-    // MARK: - Private
+    // MARK: - Loop
 
-    private func scheduleNext(delay: TimeInterval? = nil) {
-        pollTimer?.invalidate()
-        let interval = delay ?? randomInterval()
-        nextPollIn = Int(interval)
-
-        // One-second countdown tick for the UI
-        countdownTimer?.invalidate()
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                if self.nextPollIn > 0 { self.nextPollIn -= 1 }
-            }
-        }
-
-        pollTimer = Timer.scheduledTimer(withTimeInterval: max(0.01, interval), repeats: false) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                guard self.isRunning else { return }
-                if self.settings.nightModeEnabled && self.isInNightWindow(Date()) {
-                    self.scheduleNext()
-                    return
+    private func loop(epoch e: Int) async {
+        while isRunning, epoch == e, !Task.isCancelled {
+            if !manualPending {
+                if let provider = intervalProvider {
+                    // Adaptive: deadline = cycle start + CURRENT plan, re-planned while waiting.
+                    let started = ContinuousClock.now
+                    while isRunning, epoch == e, !manualPending {
+                        let elapsed = Double((ContinuousClock.now - started).components.seconds)
+                            + Double((ContinuousClock.now - started).components.attoseconds) / 1e18
+                        let remaining = provider(elapsed / timeScale)
+                        nextPollIn = max(0, Int(remaining))
+                        if remaining <= 0 { break }
+                        let step = min(remaining, replanEvery) * timeScale
+                        let s = Task { @MainActor () -> Void in try? await Task.sleep(for: .seconds(step)) }
+                        sleepTask = s
+                        await s.value
+                        sleepTask = nil
+                    }
+                } else {
+                    let interval = nextInterval()
+                    nextPollIn = Int(interval)
+                    let s = Task { @MainActor () -> Void in try? await Task.sleep(for: .seconds(interval * timeScale)) }
+                    sleepTask = s
+                    await s.value
+                    sleepTask = nil
                 }
-                self.lastPollTime = Date()
-                await self.onPoll?()
-                if self.isRunning { self.scheduleNext() }
             }
+            guard isRunning, epoch == e else { return }
+            let manual = manualPending
+            manualPending = false
+            if !manual, settings.nightModeEnabled, isInNightWindow(Date()) { continue }
+            await runPoll()
         }
     }
 
-    private func randomInterval() -> TimeInterval {
+    private func runPoll() async {
+        if let previous = currentPoll {          // e.g. still finishing from a stopped session
+            overlapsPrevented += 1
+            await previous.value
+        }
+        guard isRunning else { return }
+        lastPollTime = Date()
+        pollsStarted += 1
+        let work = onPoll
+        let t = Task { @MainActor () -> Void in await work?() }
+        currentPoll = t
+        await t.value
+        if currentPoll == t { currentPoll = nil }
+    }
+
+    private func nextInterval() -> TimeInterval {
         guard settings.randomizeInterval else {
             return TimeInterval(settings.pollIntervalMin)
         }
@@ -98,7 +160,7 @@ final class TrackingScheduler {
     }
 
     /// Returns true if `date` falls inside the configured night window.
-    private func isInNightWindow(_ date: Date) -> Bool {
+    func isInNightWindow(_ date: Date) -> Bool {
         let cal = Calendar.current
         let comps = cal.dateComponents([.hour, .minute], from: date)
         let startParts = settings.nightModeStart.split(separator: ":").compactMap { Int($0) }
@@ -112,8 +174,7 @@ final class TrackingScheduler {
         let endMins   = endParts[0] * 60 + endParts[1]
 
         if startMins > endMins {
-            // Crosses midnight (e.g. 23:00 → 07:00)
-            return nowMins >= startMins || nowMins < endMins
+            return nowMins >= startMins || nowMins < endMins     // crosses midnight
         } else {
             return nowMins >= startMins && nowMins < endMins
         }

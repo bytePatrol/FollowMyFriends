@@ -128,26 +128,30 @@ struct FindMyDecryptor: Sendable {
 
     /// Quick sanity check: decrypt page 1 and verify SQLite magic header.
     static func verifyKey(_ key: Data, dbPath: URL) throws -> Bool {
-        // Use Data(contentsOf:) so we see the actual OS error (not just nil from try?)
-        let raw: Data
+        // Read only page 1; surface the real OS error (needed to detect missing access).
+        let firstPage: Data
         do {
-            raw = try Data(contentsOf: dbPath)
+            let fh = try FileHandle(forReadingFrom: dbPath)
+            defer { try? fh.close() }
+            firstPage = try fh.read(upToCount: pageSize) ?? Data()
         } catch {
-            throw Error.fileReadError("Cannot read \(dbPath.lastPathComponent): \(error)")
+            throw Error.fileReadError("Cannot read \(dbPath.lastPathComponent): \(error.localizedDescription)")
         }
-        guard raw.count >= pageSize else {
-            throw Error.fileReadError("DB too small: \(raw.count) bytes")
+        guard firstPage.count == pageSize else {
+            throw Error.fileReadError("DB too small: \(firstPage.count) bytes")
         }
-        let firstPage = raw.prefix(pageSize)
-        let decrypted = try decryptPage(Data(firstPage), pageNumber: 1, key: key)
+        let decrypted = try decryptPage(firstPage, pageNumber: 1, key: key)
         return decrypted.prefix(16) == sqliteMagic
     }
 
     /// Scan common locations for LocalStorage.key and return first match.
     static func autoDetectKeyPath() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        // Read-only lookup. The private Application Support location is preferred; the
+        // others are legacy locations (KeyFileSafety warns about them).
         let candidates = [
-            "\(home)/Desktop/FMFv2/LocalStorage.key",
+            "\(home)/Library/Application Support/FollowMyFriendsOpt/LocalStorage.key",
+            "\(home)/Desktop/LocalStorage.key",
             "\(home)/Documents/LocalStorage.key",
             "\(home)/LocalStorage.key",
             "\(home)/Downloads/LocalStorage.key",

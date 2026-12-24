@@ -43,7 +43,9 @@ struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 24) {
                     mqttSection
+                    refreshSection
                     pollingSection
+                    adaptiveSection
                     nightModeSection
                     keyFileSection
                     applicationSection
@@ -133,6 +135,71 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - Refresh Strategy Section
+
+    private var refreshSection: some View {
+        SettingsSection(title: "Refresh Strategy", icon: "arrow.triangle.2.circlepath", iconColor: Color.accentGreen) {
+            VStack(alignment: .leading, spacing: 14) {
+                Picker("", selection: $form.refreshStrategy) {
+                    ForEach(RefreshStrategy.allCases) { strategy in
+                        Text(strategy.title).tag(strategy)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                Text(strategyBlurb)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if form.refreshStrategy == .launchApp {
+                    SliderRow(
+                        label: "Launch only if no fix for",
+                        value: $form.passiveStalenessMinutes,
+                        range: 5...60,
+                        suffix: "m"
+                    )
+                }
+
+                if form.refreshStrategy != .passive {
+                    HStack {
+                        Button("Use E3 settings (≈60 s cycle)") {
+                            RefreshPolicy.applyE3Preset(&form)
+                        }
+                        .controlSize(.small)
+                        Spacer()
+                    }
+                    Text("Each launch asks Apple for fresh locations of EVERYONE sharing with you, not only the people tracked here. Launching strategies never poll faster than every \(RefreshPolicy.minimumLaunchInterval) s.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack {
+                    Text("Keep Mac awake while tracking")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.textSecondary)
+                    Spacer()
+                    Toggle("", isOn: $form.keepMacAwakeWhileTracking)
+                        .toggleStyle(.switch)
+                        .scaleEffect(0.8)
+                }
+            }
+        }
+    }
+
+    private var strategyBlurb: String {
+        switch form.refreshStrategy {
+        case .passive:
+            return "Never opens Find My. Reads updates the system agent writes on its own (push-driven, plus a slow background cadence), caught live by the WAL watcher."
+        case .scheduledLaunch:
+            return "E3-validated. Launches Find My hidden on every scheduled poll, reads, then quits the instance it launched. With the E3 settings (45 s + 15 s wait, no randomisation) the cycle is about 60 s; responsive contacts then update about once a minute, others less often."
+        case .launchApp:
+            return "Launches Find My hidden only when no tracked person has a fix newer than the limit below, then quits the instance it launched."
+        }
+    }
+
     // MARK: - Polling Section
 
     private var pollingSection: some View {
@@ -141,13 +208,13 @@ struct SettingsView: View {
                 SliderRow(
                     label: "Min Interval",
                     value: $form.pollIntervalMin,
-                    range: 45...600,
+                    range: 45...1800,
                     suffix: "s"
                 )
                 SliderRow(
                     label: "Max Interval",
                     value: $form.pollIntervalMax,
-                    range: 60...1200,
+                    range: 60...3600,
                     suffix: "s"
                 )
                 HStack {
@@ -165,6 +232,38 @@ struct SettingsView: View {
                     range: 5...30,
                     suffix: "s"
                 )
+            }
+        }
+    }
+
+    // MARK: - Adaptive Refresh Section
+
+    private var adaptiveSection: some View {
+        SettingsSection(title: "Adaptive Refresh", icon: "speedometer", iconColor: Color.accentGreen) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Fast while someone is moving, slow when stationary")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.textSecondary)
+                    Spacer()
+                    Toggle("", isOn: $form.adaptiveRefreshEnabled)
+                        .toggleStyle(.switch)
+                        .scaleEffect(0.8)
+                }
+                if form.adaptiveRefreshEnabled {
+                    SliderRow(label: "Fast interval", value: $form.fastIntervalSeconds, range: 45...120, suffix: "s")
+                    SliderRow(label: "Slow interval", value: $form.slowIntervalSeconds, range: 120...1800, suffix: "s")
+                    SliderRow(label: "Max fast session", value: $form.fastSessionMaxMinutes, range: 5...120, suffix: "m")
+                    SliderRow(label: "Cooldown after a fast session", value: $form.fastCooldownMinutes, range: 5...120, suffix: "m")
+                    SliderRow(label: "\"Fresh for\" window", value: $form.freshWindowMinutes, range: 5...60, suffix: "m")
+                }
+                SliderRow(label: "Max Find My launches per hour", value: $form.maxLaunchesPerHour, range: 10...60, suffix: "")
+                Text(form.refreshStrategy == .passive
+                     ? "Applies to the launching strategies only (Passive never launches Find My)."
+                     : "Applies to launching strategies. Each launch requests fresh locations from every person sharing with you, including people not tracked here — keep fast sessions short.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -252,8 +351,21 @@ struct SettingsView: View {
         SettingsSection(title: "Application", icon: "app.badge", iconColor: Color.textSecondary) {
             VStack(spacing: 12) {
                 ToggleRow(label: "Launch at macOS startup",
-                          detail: "Uses SMAppService",
+                          detail: LoginItemService.requiresApproval
+                              ? "Registered — approve it in System Settings → General → Login Items"
+                              : "Uses SMAppService",
                           value: $form.launchAtStartup)
+                ToggleRow(label: "Resume tracking after relaunch",
+                          detail: "If tracking was on when the app quit or crashed",
+                          value: $form.resumeTrackingOnLaunch)
+                HStack {
+                    Button("Copy diagnostics") { appState.copyDiagnosticsToPasteboard() }
+                        .controlSize(.small)
+                    Text("Counts and states only — no names, identifiers or locations")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.textTertiary)
+                    Spacer()
+                }
                 ToggleRow(label: "Show in Dock",
                           detail: "Uncheck to run as menu-bar-only app",
                           value: $form.showInDock)
@@ -315,6 +427,7 @@ struct SettingsView: View {
         if !mqttPassword.isEmpty { KeychainHelper.savePassword(mqttPassword) }
         appState.settings = form
         appState.saveSettings()
+        form.launchAtStartup = appState.settings.launchAtStartup     // the system's actual login-item state
         Task { await appState.validateKey() }
 
         withAnimation { saveConfirmation = true }

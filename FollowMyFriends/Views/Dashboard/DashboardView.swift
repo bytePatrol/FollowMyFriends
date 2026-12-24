@@ -20,9 +20,18 @@ struct DashboardView: View {
                 // Countdown + Start/Stop
                 HStack(spacing: 10) {
                     if appState.isTracking {
+                        if appState.settings.adaptiveRefreshEnabled, let plan = appState.adaptive.lastPlan {
+                            Text(plan.mode.rawValue.capitalized)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(plan.mode == .fast ? Color.accentGreen : Color.textTertiary)
+                        }
                         Text("Next in \(appState.scheduler.nextPollIn)s")
                             .font(.system(size: 11).monospaced())
                             .foregroundStyle(Color.textTertiary)
+                    }
+                    if appState.isTracking, appState.settings.adaptiveRefreshEnabled,
+                       appState.settings.refreshStrategy != .passive {
+                        FreshWindowButton()
                     }
 
                     ManualRefreshButton()
@@ -250,5 +259,21 @@ private struct FullDiskAccessBanner: View {
         .cornerRadius(10)
         .padding(.horizontal, 16)
         .padding(.top, 8)
+    }
+}
+
+/// "Fresh for N min": bounded fast window (floored and budgeted like every launch).
+private struct FreshWindowButton: View {
+    @Environment(AppState.self) private var appState
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            if let remaining = appState.freshWindowRemaining {
+                Button("Fresh \(remaining / 60 + 1)m ✕") { appState.cancelFreshWindow() }
+                    .controlSize(.small)
+            } else {
+                Button("Fresh for \(appState.settings.freshWindowMinutes)m") { appState.requestFreshWindow() }
+                    .controlSize(.small)
+            }
+        }
     }
 }

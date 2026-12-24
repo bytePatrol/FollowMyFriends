@@ -23,6 +23,9 @@ struct PersonCard: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Color.textPrimary)
                         Spacer()
+                        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                            FreshnessBadge(level: FreshnessLevel.of(location, now: ctx.date))
+                        }
                         if let loc = location {
                             Text(loc.relativeTime)
                                 .font(.system(size: 11))
@@ -44,8 +47,9 @@ struct PersonCard: View {
                     // Row 3: coordinates + MQTT status
                     HStack {
                         if let loc = location {
-                            Text(String(format: "%.4f° N, %.4f° W",
-                                        loc.latitude, abs(loc.longitude)))
+                            Text(String(format: "%.4f° %@, %.4f° %@",
+                                        abs(loc.latitude), loc.latitude >= 0 ? "N" : "S",
+                                        abs(loc.longitude), loc.longitude >= 0 ? "E" : "W"))
                                 .font(.system(size: 10).monospaced())
                                 .foregroundStyle(Color.textTertiary)
                         } else {
@@ -162,5 +166,27 @@ struct LocationLabelPill: View {
         if label.contains("Work") { return Color(hex: "A855F7") }
         if motion == "Driving" { return Color.accentAmber }
         return Color.textSecondary
+    }
+}
+
+
+/// Per-person freshness indicator (source fix age; same thresholds as Home Assistant).
+struct FreshnessBadge: View {
+    let level: FreshnessLevel
+    var body: some View {
+        Text(level.title)
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(color.opacity(0.18))
+            .foregroundStyle(color)
+            .cornerRadius(4)
+    }
+    private var color: Color {
+        switch level {
+        case .fresh: return Color.accentGreen
+        case .recent: return Color(hex: "3B82F6")
+        case .stale: return Color(hex: "F59E0B")
+        case .unavailable: return Color(hex: "6B6B75")
+        }
     }
 }

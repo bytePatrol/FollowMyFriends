@@ -1,4 +1,4 @@
-name: FollowMyFriends
+name: FollowMyFriendsOpt
 options:
   bundleIdPrefix: com.followmyfriends
   deploymentTarget:
@@ -13,6 +13,8 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     ENABLE_HARDENED_RUNTIME: YES
     SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "2"
 
 packages:
   CocoaMQTT:
@@ -28,8 +30,8 @@ targets:
       - FollowMyFriends
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.followmyfriends.app
-        PRODUCT_NAME: FollowMyFriends
+        PRODUCT_BUNDLE_IDENTIFIER: com.followmyfriends.opt
+        PRODUCT_NAME: FollowMyFriendsOpt
         INFOPLIST_FILE: FollowMyFriends/Info.plist
         CODE_SIGN_ENTITLEMENTS: FollowMyFriends/FollowMyFriends.entitlements
         CODE_SIGN_STYLE: Automatic
@@ -41,3 +43,62 @@ targets:
         product: CocoaMQTT
     entitlements:
       path: FollowMyFriends/FollowMyFriends.entitlements
+
+  # Unhosted unit tests: compiles the service sources directly, so running the
+  # tests never launches the app (no Find My launches, no MQTT to the production
+  # broker, no settings writes). All fixtures are synthetic.
+  FollowMyFriendsTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - FollowMyFriendsTests
+      - FollowMyFriends/Services/WALMerger.swift
+      - FollowMyFriends/Services/DatabaseReader.swift
+      - FollowMyFriends/Services/FindMyDecryptor.swift
+      - FollowMyFriends/Services/BplistParser.swift
+      - FollowMyFriends/Models/LocationUpdate.swift
+      - FollowMyFriends/Models/TrackedPerson.swift
+      - FollowMyFriends/Models/AppSettings.swift
+      - FollowMyFriends/Models/IdentifierMatcher.swift
+      - FollowMyFriends/Models/Freshness.swift
+      - FollowMyFriends/Views/Shared/ColorExtension.swift
+      - FollowMyFriends/Services/WALWatcher.swift
+      - FollowMyFriends/Services/ReadCoordinator.swift
+      - FollowMyFriends/Services/TrackingScheduler.swift
+      - FollowMyFriends/Services/SecureFiles.swift
+      - FollowMyFriends/Services/HAPublisher.swift
+      - FollowMyFriends/Services/MQTTService.swift
+      - FollowMyFriends/Services/KeychainHelper.swift
+      - FollowMyFriends/Models/LogEntry.swift
+      - Tools/walprobe/WALProbe.swift
+      - Tools/readcheck/ReadCheck.swift
+      - FollowMyFriends/Services/RefreshPipeline.swift
+      - FollowMyFriends/Services/FindMyLauncher.swift
+      - FollowMyFriends/Services/AdaptiveRefresh.swift
+      - FollowMyFriends/Services/Lifecycle.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.followmyfriends.opt.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+    dependencies:
+      - package: CocoaMQTT
+        product: CocoaMQTT
+
+schemes:
+  FollowMyFriends:
+    build:
+      targets:
+        FollowMyFriends: all
+    run:
+      config: Debug
+  FollowMyFriendsTests:
+    build:
+      targets:
+        FollowMyFriendsTests: all
+    test:
+      config: Debug
+      targets:
+        - FollowMyFriendsTests

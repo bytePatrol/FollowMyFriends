@@ -1,38 +1,47 @@
-# Xcode build artifacts
+# Build output
 build/
+dist/
 DerivedData/
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
-*.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist
-!*.xcworkspace/xcshareddata/swiftpm/
-*.moved-aside
+.swiftpm/
+*.xcresult
+*.xcarchive
+*.dSYM/
+*.dmg
+*.zip
+xcuserdata/
 *.xcuserstate
 *.xcscmblueprint
-
-# Swift Package Manager cache
-.swiftpm/
-FollowMyFriends.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+*.moved-aside
 
 # macOS
 .DS_Store
-.AppleDouble
-.LSOverride
 ._*
 
-# Sensitive files — never commit
-LocalStorage.key
+# Keys, credentials and signing material: never commit
 *.key
 *.pem
+*.p8
 *.p12
 *.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+.env*
+token.txt
+credentials*
 
-# Python reference scripts
-*.py
+# Personal data: databases, settings and logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+settings.json
+ha_published.json
+launch_ledger.json
+tracking_state.json
+*.log
+backups/
+
+# Python
 __pycache__/
-
-# Distribution artifacts
-dist/
-*.dmg
-
-# Design files
-design/
+.venv/
