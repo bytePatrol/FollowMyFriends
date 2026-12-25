@@ -45,9 +45,10 @@ struct DashboardView: View {
             }
 
             // ── Night Mode Banner ─────────────────────────────────────────
-            if appState.settings.nightModeEnabled &&
-               appState.scheduler.isRunning == false {
-                NightModeBanner()
+            TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                if appState.isTracking, appState.settings.nightModeEnabled, appState.scheduler.isInNightWindow(ctx.date) {
+                    NightModeBanner()
+                }
             }
 
             // ── Refreshes blocked by an open Find My ──────────────────────
@@ -102,8 +103,10 @@ private struct ManualRefreshButton: View {
                 }
                 Text(throttled
                      ? "Wait \(appState.scheduler.secondsUntilManualAllowed)s"
-                     : "Manual Refresh")
+                     : "Refresh")
                     .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)

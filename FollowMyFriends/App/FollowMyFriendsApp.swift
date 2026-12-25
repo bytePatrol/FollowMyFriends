@@ -5,12 +5,25 @@ import AppKit
 /// the process exits; bounded so quitting can never hang.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var appState: AppState?
+    /// Static, because SwiftUI may create the delegate it installs after the app's init has run.
+    static weak var appState: AppState?
 
     private var replied = false
 
+    func applicationWillFinishLaunching(_ notification: Notification) { applyDockSetting() }
+
+    /// macOS restores the Dock icon when the running app is opened again, so reapply the setting.
+    func applicationDidBecomeActive(_ notification: Notification) { applyDockSetting() }
+
+    private func applyDockSetting() {
+        if let state = Self.appState { DockPresence.apply(showInDock: state.settings.showInDock) }
+    }
+
+    /// Closing the window leaves tracking running; the menu bar item brings it back.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let state = appState, state.needsGracefulQuit else { return .terminateNow }
+        guard let state = Self.appState, state.needsGracefulQuit else { return .terminateNow }
         replied = false
         // Cleanup and a hard deadline race; whichever finishes first replies, exactly once.
         Task { @MainActor [weak self] in
@@ -34,19 +47,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct FollowMyFriendsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var appState = AppState()
+    @State private var appState: AppState
+
+    init() {
+        let state = AppState()
+        _appState = State(initialValue: state)
+        AppDelegate.appState = state        // set here, not by the window: it may never open
+    }
 
     var body: some Scene {
-        WindowGroup {
+        Window("FollowMyFriends", id: MainWindow.id) {
             ContentView()
                 .environment(appState)
-                .onAppear { appDelegate.appState = appState }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .defaultSize(width: 1100, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) { }   // hide File > New Window
+        }
+
+        MenuBarExtra {
+            MenuBarMenu()
+                .environment(appState)
+        } label: {
+            MenuBarIcon()
+                .environment(appState)
         }
     }
 }

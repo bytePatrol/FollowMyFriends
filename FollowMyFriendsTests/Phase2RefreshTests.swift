@@ -370,9 +370,10 @@ struct LauncherOwnershipTests {
 @Suite("Phase 2: scheduled hidden-launch cadence", .serialized)
 @MainActor
 struct ScheduledLaunchCadenceTests {
-    func run(strategy: RefreshStrategy, freshness: Int = .max, seconds: Double, hammer: Bool = false)
-        async -> (polls: [Date], launcher: MockLauncher, reads: FakeReader, pipeline: PollPipeline) {
-        let scale = 0.01                                   // 45 s → 0.45 s, 15 s → 0.15 s
+    let scale = 0.01                                       // 45 s → 0.45 s, 15 s → 0.15 s
+
+    func run(strategy: RefreshStrategy, freshness: Int = .max, polls: Int, hammer: Bool = false)
+        async -> (cadence: CadenceLog, launcher: MockLauncher, reads: FakeReader, pipeline: PollPipeline) {
         var s = AppSettings(); RefreshPolicy.applyE3Preset(&s); s.refreshStrategy = strategy
         let fake = FakeReader(delay: 0.02)
         let c = ReadCoordinator { try await fake.read() }; c.activate()
@@ -382,37 +383,32 @@ struct ScheduledLaunchCadenceTests {
                                     freshness: { freshness }, settings: { s }, log: { _, _ in },
                                     now: { Date().timeIntervalSince(origin) / scale })   // simulated monotonic time
         let sched = TrackingScheduler(settings: RefreshPolicy.sanitized(s), timeScale: scale)
-        var polls: [Date] = []
-        sched.onPoll = { polls.append(Date()); await pipeline.runPoll() }
+        let cadence = CadenceLog(); cadence.attach(to: sched)
+        sched.onPoll = { await cadence.poll { await pipeline.runPoll() } }
         let h = Task { @MainActor in
             while hammer, !Task.isCancelled { c.requestReadDetached(.wal); try? await Task.sleep(for: .milliseconds(20)) }
         }
         sched.start()
-        try? await Task.sleep(for: .seconds(seconds))
+        #expect(await waitUntil(60) { cadence.completed >= polls }, "the test must actually exercise polls")
         sched.stop(); h.cancel(); c.deactivate()
-        return (polls, launcher, fake, pipeline)
+        return (cadence, launcher, fake, pipeline)
     }
 
     @Test func scheduledLaunchTriggersOnEveryPollAtTheE3Cycle() async {
-        let r = await run(strategy: .scheduledLaunch, seconds: 3.3)
-        let gaps = zip(r.polls, r.polls.dropFirst()).map { $1.timeIntervalSince($0) }
-        #expect(r.polls.count >= 4)
+        let r = await run(strategy: .scheduledLaunch, polls: 5)
         #expect(r.launcher.triggers.count == r.pipeline.polls, "a launch on every poll")
-        // E3 cycle scaled: 45 s delay after completion + 15 s wait + read ≈ 0.60–0.65 s
-        #expect(gaps.allSatisfy { $0 > 0.58 && $0 < 0.75 }, "gaps \(gaps)")
+        // E3 cycle: 45 s after the previous poll completed, then a poll that launches and reads
+        r.cadence.expectOneFullWaitBeforeEveryPoll(of: 45, scale: scale)
     }
 
     @Test func quickReadsNeverSkipOrDelayScheduledLaunches() async {
-        let r = await run(strategy: .scheduledLaunch, seconds: 3.3, hammer: true)
-        let gaps = zip(r.polls, r.polls.dropFirst()).map { $1.timeIntervalSince($0) }
-        #expect(r.polls.count >= 4, "the test must actually exercise polls")
+        let r = await run(strategy: .scheduledLaunch, polls: 5, hammer: true)
         #expect(r.launcher.triggers.count == r.pipeline.polls)
-        #expect(gaps.allSatisfy { $0 < 0.9 }, "no 107-s-style skipped cycle: \(gaps)")
+        r.cadence.expectOneFullWaitBeforeEveryPoll(of: 45, scale: scale)     // no 107-s-style skipped cycle
         #expect(r.reads.maxActive == 1)
     }
 
     @Test func longInFlightWALReadNeitherSkipsThePollNorLetsFindMyQuitBeforeTheRead() async {
-        let scale = 0.01
         var s = AppSettings(); RefreshPolicy.applyE3Preset(&s)
         let fake = FakeReader(delay: 0.3)                      // a WAL read far longer than usual
         let c = ReadCoordinator { try await fake.read() }; c.activate()
@@ -429,14 +425,13 @@ struct ScheduledLaunchCadenceTests {
                                     freshness: { .max }, settings: { s }, log: { _, _ in },
                                     now: { Date().timeIntervalSince(origin) / scale })
         let sched = TrackingScheduler(settings: s, timeScale: scale)
-        var polls: [Date] = []
-        sched.onPoll = { polls.append(Date()); await pipeline.runPoll() }
+        let cadence = CadenceLog(); cadence.attach(to: sched)
+        sched.onPoll = { await cadence.poll { await pipeline.runPoll() } }
         sched.start()
-        try? await Task.sleep(for: .seconds(4))
+        #expect(await waitUntil(60) { cadence.completed >= 4 })
         sched.stop(); c.deactivate()
-        #expect(polls.count >= 4)
-        #expect(launcher.triggers.count == polls.count, "every poll launched")
-        #expect(launcher.releases.count >= polls.count - 1)
+        #expect(launcher.triggers.count == pipeline.polls, "every poll launched")
+        #expect(launcher.releases.count >= cadence.completed)
         for (i, rel) in launcher.releases.enumerated() {
             // The read serving THIS poll's request (identified by the request, not by timing)
             // completed before Find My was released; and a read that started after the request
@@ -448,10 +443,7 @@ struct ScheduledLaunchCadenceTests {
             let served = zip(fake.starts, fake.ends).contains { $0.0 >= pollReadRequested[i] && $0.1 <= rel }
             #expect(served, "poll \(i): a read started after the poll request and ended before release")
         }
-        let gaps = zip(polls, polls.dropFirst()).map { $1.timeIntervalSince($0) }
-        // Expected cycle: in-flight WAL read ends at +0.30, poll read +0.30…+0.60, then the
-        // 0.45 s interval → ≈1.05 s. A skipped or postponed cycle would add ≥ 0.45 s (≥1.5 s).
-        #expect(gaps.allSatisfy { $0 < 1.25 }, "gaps \(gaps)")
+        cadence.expectOneFullWaitBeforeEveryPoll(of: 45, scale: scale)       // nothing skipped or postponed
     }
 
     @Test func launchFloorAppliesToManualAndRestartedPolls() async {
@@ -495,14 +487,14 @@ struct ScheduledLaunchCadenceTests {
     }
 
     @Test func passiveNeverLaunches() async {
-        let r = await run(strategy: .passive, seconds: 1.2)
+        let r = await run(strategy: .passive, polls: 1)
         #expect(r.pipeline.polls >= 1); #expect(r.launcher.triggers.isEmpty)
     }
 
     @Test func launchWhenStaleRespectsFreshness() async {
-        let fresh = await run(strategy: .launchApp, freshness: 60, seconds: 1.2)
+        let fresh = await run(strategy: .launchApp, freshness: 60, polls: 1)
         #expect(fresh.pipeline.polls >= 1); #expect(fresh.launcher.triggers.isEmpty)
-        let stale = await run(strategy: .launchApp, freshness: 3600, seconds: 1.2)
+        let stale = await run(strategy: .launchApp, freshness: 3600, polls: 1)
         #expect(stale.launcher.triggers.count == stale.pipeline.polls)
     }
 }

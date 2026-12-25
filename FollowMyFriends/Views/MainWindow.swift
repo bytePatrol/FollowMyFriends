@@ -17,6 +17,8 @@ enum AppTab: String, CaseIterable, Hashable {
 }
 
 struct MainWindow: View {
+    static let id = "main"
+
     @Environment(AppState.self) private var appState
     @State private var selectedTab: AppTab = .tracker
 

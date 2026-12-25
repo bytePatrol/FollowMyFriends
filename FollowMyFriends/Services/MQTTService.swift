@@ -1,5 +1,6 @@
 import Foundation
 import CocoaMQTT
+import Observation
 
 enum MQTTConnectionState: Sendable, Equatable {
     case connected
@@ -23,7 +24,8 @@ enum MQTTConnectionState: Sendable, Equatable {
 ///     the broker's PUBACK, sends DISCONNECT, and never reconnects.
 /// Credentials come from the Keychain and are never logged.
 @MainActor
-final class MQTTService: NSObject, ObservableObject {
+@Observable
+final class MQTTService: NSObject {
     struct Options: Sendable {
         var initialBackoff: Double = 1
         var maxBackoff: Double = 60
@@ -44,7 +46,7 @@ final class MQTTService: NSObject, ObservableObject {
         var reconnectsScheduled = 0, connectTimeouts = 0
     }
 
-    @Published private(set) var connectionState: MQTTConnectionState = .disconnected
+    private(set) var connectionState: MQTTConnectionState = .disconnected
     private(set) var stats = Stats()
     private(set) var lastRejection: String?
     private(set) var lastBackoff: Double = 0

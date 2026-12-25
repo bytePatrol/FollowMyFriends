@@ -40,6 +40,8 @@ final class TrackingScheduler {
     @ObservationIgnored private var epoch = 0
     /// Test hook: real seconds per configured second (1 in the app).
     @ObservationIgnored private let timeScale: Double
+    /// Test hook: told the length of every wait (configured seconds) as it begins.
+    @ObservationIgnored var onWait: (@MainActor (TimeInterval) -> Void)?
 
     init(settings: AppSettings, timeScale: Double = 1) {
         self.settings = settings
@@ -121,6 +123,7 @@ final class TrackingScheduler {
                 } else {
                     let interval = nextInterval()
                     nextPollIn = Int(interval)
+                    onWait?(interval)
                     let s = Task { @MainActor () -> Void in try? await Task.sleep(for: .seconds(interval * timeScale)) }
                     sleepTask = s
                     await s.value

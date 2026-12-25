@@ -114,7 +114,7 @@ struct LogView: View {
                 Image(systemName: "doc.text")
                     .font(.system(size: 10))
                     .foregroundStyle(Color.textTertiary)
-                Text("Logging to ~/Library/Logs/FollowMyFriends/app.log")
+                Text("Logging to ~/Library/Logs/FollowMyFriendsOpt/app.log")
                     .font(.system(size: 10).monospaced())
                     .foregroundStyle(Color.textTertiary)
                 Spacer()

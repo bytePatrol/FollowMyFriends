@@ -99,6 +99,7 @@ private struct PersonDetailView: View {
                             .overlay(
                                 LocationLabelPill(label: loc.displayLabel,
                                                   motion: loc.motionStateDescription)
+                                    .background(Color.background, in: Capsule())     // readable over the map
                                     .padding(8),
                                 alignment: .topLeading
                             )
@@ -116,14 +117,8 @@ private struct PersonDetailView: View {
                     // ── MQTT ──────────────────────────────────────────────
                     DetailSection(title: "MQTT") {
                         VStack(spacing: 8) {
-                            let slug = person.displayName
-                                .lowercased()
-                                .replacingOccurrences(of: " ", with: "_")
-                            DetailRow(label: "State",
-                                      value: loc.haState,
-                                      valueColor: loc.isHome ? Color.accentGreen : Color.textSecondary)
                             DetailRow(label: "Topic",
-                                      value: "…/\(slug)/state",
+                                      value: "…/\(HAPublisher.slug(for: person))/attributes",
                                       monospace: true)
 
                             VStack(alignment: .leading, spacing: 4) {
@@ -143,6 +138,7 @@ private struct PersonDetailView: View {
                                     .background(Color.background)
                                     .cornerRadius(6)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 } else {

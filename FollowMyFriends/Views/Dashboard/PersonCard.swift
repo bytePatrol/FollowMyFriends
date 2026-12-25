@@ -151,7 +151,7 @@ struct LocationLabelPill: View {
         if label.contains("Home") { return "house.fill" }
         if label.contains("Work") { return "briefcase.fill" }
         if motion == "Driving" { return "car.fill" }
-        return "mappin.fill"
+        return "mappin"
     }
 
     private var pillBg: Color {

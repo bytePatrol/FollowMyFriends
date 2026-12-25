@@ -26,6 +26,38 @@ func tempWALPath(create: Bool) throws -> (URL, String) {
     return (dir, p)
 }
 
+/// The scheduler's own sequence of events. A dropped, reset or postponed poll shows up as an
+/// extra or wrong wait, so cadence is checked without upper limits on wall-clock time, which
+/// macOS timer coalescing makes unreliable.
+@MainActor
+final class CadenceLog {
+    enum Event: Equatable { case wait(TimeInterval), pollStart, pollEnd }
+    private(set) var events: [Event] = []
+    private var times: [ContinuousClock.Instant] = []
+    var completed: Int { events.count { $0 == .pollEnd } }
+
+    private func record(_ e: Event) { events.append(e); times.append(.now) }
+
+    func attach(to sched: TrackingScheduler) { sched.onWait = { [weak self] in self?.record(.wait($0)) } }
+
+    func poll(_ body: @MainActor () async -> Void) async {
+        record(.pollStart); await body(); record(.pollEnd)
+    }
+
+    /// Exactly wait → start → end, repeated: each wait begins only after the previous poll ended,
+    /// is for the full interval, and really elapses before the next poll starts.
+    func expectOneFullWaitBeforeEveryPoll(of interval: TimeInterval, scale: Double,
+                                          sourceLocation: SourceLocation = #_sourceLocation) {
+        let cycle: [Event] = [.wait(interval), .pollStart, .pollEnd]
+        let expected = events.indices.map { cycle[$0 % 3] }
+        #expect(events == expected, sourceLocation: sourceLocation)
+        for i in events.indices.dropFirst() where events[i] == .pollStart {
+            let waited = times[i] - times[i - 1]
+            #expect(waited >= .seconds(interval * scale), "polled early, after \(waited)", sourceLocation: sourceLocation)
+        }
+    }
+}
+
 /// Reader stand-in: measures concurrency, counts calls, configurable latency.
 final class FakeReader: @unchecked Sendable {
     private let lock = NSLock()
@@ -250,43 +282,39 @@ struct SchedulerTests {
         let c = ReadCoordinator { try await fake.read() }
         c.activate()
         let sched = TrackingScheduler(settings: settings(), timeScale: scale)
-        var pollStarts: [Date] = []
+        let cadence = CadenceLog(); cadence.attach(to: sched)
         var pollsWithoutFreshRead = 0
         sched.onPoll = {
-            pollStarts.append(Date())
-            try? await Task.sleep(for: .seconds(15 * scale))      // stands in for the Find My wait
-            let asked = Date()
-            await c.requestRead(.poll)
-            if !(fake.starts.last.map { $0 >= asked } ?? false) { pollsWithoutFreshRead += 1 }
+            await cadence.poll {
+                try? await Task.sleep(for: .seconds(15 * scale))      // stands in for the Find My wait
+                let asked = Date()
+                await c.requestRead(.poll)
+                if !(fake.starts.last.map { $0 >= asked } ?? false) { pollsWithoutFreshRead += 1 }
+            }
         }
         let hammer = Task { @MainActor in
             while !Task.isCancelled { c.requestReadDetached(.wal); try? await Task.sleep(for: .milliseconds(20)) }
         }
         sched.start()
-        try await Task.sleep(for: .seconds(3.6))
+        let finished = await waitUntil(60) { cadence.completed >= 5 }
         sched.stop(); hammer.cancel(); c.deactivate()
 
-        let gaps = zip(pollStarts, pollStarts.dropFirst()).map { $1.timeIntervalSince($0) }
-        #expect(pollStarts.count >= 4)
+        #expect(finished)
+        cadence.expectOneFullWaitBeforeEveryPoll(of: 45, scale: scale)
         #expect(pollsWithoutFreshRead == 0, "every scheduled poll got a read that started after its request")
-        // interval (0.45) + poll duration (≤ 0.15 + 2 × 0.03) + jitter ≪ 0.9 (a skipped cycle)
-        #expect(gaps.allSatisfy { $0 < 0.8 }, "gaps \(gaps)")
-        #expect(gaps.allSatisfy { $0 > 0.55 }, "cadence not faster than configured: gaps \(gaps)")
+        #expect(fake.calls > cadence.completed, "WAL reads really ran alongside the polls")
         #expect(fake.maxActive == 1)
     }
 
     @Test func fixedIntervalIsMeasuredFromPollCompletion() async throws {
-        let scale = 0.01
-        let sched = TrackingScheduler(settings: settings(), timeScale: scale)
-        var starts: [Date] = []
-        sched.onPoll = { starts.append(Date()); try? await Task.sleep(for: .seconds(0.2)) }
+        let sched = TrackingScheduler(settings: settings(), timeScale: 0.01)
+        let cadence = CadenceLog(); cadence.attach(to: sched)
+        sched.onPoll = { await cadence.poll { try? await Task.sleep(for: .seconds(0.2)) } }
         sched.start()
-        try await Task.sleep(for: .seconds(2.3))
+        let finished = await waitUntil(60) { cadence.completed >= 4 }
         sched.stop()
-        let gaps = zip(starts, starts.dropFirst()).map { $1.timeIntervalSince($0) }
-        #expect(starts.count >= 3)
-        // 0.45 s delay AFTER a 0.2 s poll → ≈ 0.65 s between starts (E3: 45 + 15 + read ≈ 61 s)
-        #expect(gaps.allSatisfy { abs($0 - 0.65) < 0.12 }, "gaps \(gaps)")
+        #expect(finished)
+        cadence.expectOneFullWaitBeforeEveryPoll(of: 45, scale: 0.01)
     }
 
     @Test func manualRefreshDuringPollNeverOverlaps() async throws {

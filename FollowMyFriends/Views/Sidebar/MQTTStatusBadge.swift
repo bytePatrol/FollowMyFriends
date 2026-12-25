@@ -11,7 +11,7 @@ struct MQTTStatusBadge: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.textSecondary)
             }
-            Text("\(appState.settings.mqttHost):\(appState.settings.mqttPort)")
+            Text("\(appState.settings.mqttHost):\(String(appState.settings.mqttPort))")
                 .font(.system(size: 10, weight: .regular).monospaced())
                 .foregroundStyle(Color.textTertiary)
                 .lineLimit(1)

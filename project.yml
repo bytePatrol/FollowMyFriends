@@ -13,8 +13,8 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     ENABLE_HARDENED_RUNTIME: YES
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "2.0.1"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "4"
 
 packages:
   CocoaMQTT:
@@ -77,6 +77,7 @@ targets:
       - FollowMyFriends/Services/FindMyLauncher.swift
       - FollowMyFriends/Services/AdaptiveRefresh.swift
       - FollowMyFriends/Services/Lifecycle.swift
+      - FollowMyFriends/Services/MenuBarStatus.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.followmyfriends.opt.tests

@@ -70,7 +70,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     FormField(label: "Port") {
-                        TextField("1883", value: $form.mqttPort, format: .number)
+                        TextField("1883", value: $form.mqttPort, format: .number.grouping(.never))
                             .formFieldStyle()
                             .frame(width: 80)
                     }
@@ -367,7 +367,7 @@ struct SettingsView: View {
                     Spacer()
                 }
                 ToggleRow(label: "Show in Dock",
-                          detail: "Uncheck to run as menu-bar-only app",
+                          detail: "When off, the app runs from the menu bar only",
                           value: $form.showInDock)
 
                 Divider()

@@ -8,7 +8,7 @@ struct NightModeBanner: View {
             Image(systemName: "moon.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(Color.accentAmber)
-            Text("Night mode active — tracking paused until \(appState.settings.nightModeEnd)")
+            Text("Night mode active — scheduled refreshes paused until \(appState.settings.nightModeEnd)")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color.accentAmber)
             Spacer()

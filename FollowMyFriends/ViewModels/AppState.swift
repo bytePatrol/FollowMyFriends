@@ -566,6 +566,7 @@ final class AppState {
             lastAppliedLaunchAtStartup = actual
             if settings.launchAtStartup != actual { settings.launchAtStartup = actual; settings.save() }
         }
+        DockPresence.apply(showInDock: settings.showInDock)
         if isTracking, trackingActivity.keepsSystemAwake != settings.keepMacAwakeWhileTracking {
             trackingActivity.begin(keepAwake: settings.keepMacAwakeWhileTracking)   // releases the old token
         }
